@@ -18,7 +18,7 @@ header{display:flex;gap:12px;align-items:stretch;flex-wrap:wrap}
 #drop:hover{border-color:var(--acc)}
 #drop.over{border-color:var(--acc);background:var(--sel)}
 #drop:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-#status{font-weight:700;white-space:pre-line}
+#status{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #drop small{color:var(--mut)}
 #salvar{flex:0 0 auto;border:0;border-radius:6px;background:var(--acc);color:var(--accink);font:700 15px Ubuntu,Cantarell,system-ui,sans-serif;padding:0 28px;cursor:pointer;min-height:84px}
 #salvar:hover:not(:disabled){filter:brightness(.92)}
@@ -34,7 +34,8 @@ pre{margin:0;padding:12px;font:14px/1.5 "Ubuntu Mono","DejaVu Sans Mono",Consola
 table{border-collapse:collapse;font:14px "Ubuntu Mono","DejaVu Sans Mono",Consolas,monospace;width:max-content;min-width:100%}
 th,td{padding:3px 12px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 th{position:sticky;top:0;background:var(--head);z-index:1;font-weight:700}
-td.i,th.i{color:var(--mut);text-align:right}
+td.i,th.i{color:var(--mut);text-align:right;width:1%}
+td.n,th.n{text-align:right;width:1%}
 tbody tr{cursor:pointer}
 tbody tr:hover{background:color-mix(in srgb,var(--sel) 40%,transparent)}
 tbody tr.sel{background:var(--sel)}
@@ -298,6 +299,7 @@ const gerarTxt = linhas => [CABECALHO.join('\t'), ...linhas.map(l => l.c.join('\
 /* ===== Interface ===== */
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const off = id => modoErro && id === 'proc' ? 0 : 1; // colunas antes dos dados (índice)
 let txtPronto = '', nomeSaida = 'saida.txt', mapa = [], modoErro = false;
 
 function setStatus(t) { $('status').textContent = t; }
@@ -310,8 +312,8 @@ function tabela(cols, linhas) {
 
 const CAB_ERROS = ['Linha', 'Coluna', 'Valor', 'Tipo de Erro'];
 function tabelaErros(erros) {
-  const cab = '<th class="i"></th>' + CAB_ERROS.map(c => `<th>${c}</th>`).join('');
-  const corpo = erros.map((x, n) => `<tr data-i="${x.linha - 1}" data-j="${x.j}"><td class="i">${n + 1}</td><td>${x.linha}</td><td>${esc(x.coluna)}</td><td>${esc(x.valor)}</td><td>${esc(x.tipo)}</td></tr>`).join('');
+  const cab = CAB_ERROS.map((c, k) => `<th${k ? '' : ' class="n"'}>${c}</th>`).join('');
+  const corpo = erros.map(x => `<tr data-i="${x.linha - 1}" data-j="${x.j}"><td class="n">${x.linha}</td><td>${esc(x.coluna)}</td><td>${esc(x.valor)}</td><td>${esc(x.tipo)}</td></tr>`).join('');
   return `<table><thead><tr>${cab}</tr></thead><tbody>${corpo}</tbody></table>`;
 }
 
@@ -343,7 +345,7 @@ function realcar(i, origem, k, trEl) {
     if (!tr) tr = box.querySelector(`tbody tr[data-i="${i}"]`);
     if (!tr) continue;
     tr.classList.add('sel');
-    const td = alvo[id] >= 0 && exato ? tr.children[alvo[id] + 1] : null;
+    const td = alvo[id] >= 0 && exato ? tr.children[alvo[id] + off(id)] : null;
     if (td) td.classList.add('cell');
     if (id === origem) continue; // a tabela clicada não rola: a linha fica onde o mouse está
     const b = box.getBoundingClientRect();
@@ -356,7 +358,7 @@ function realcar(i, origem, k, trEl) {
 }
 for (const id of ['orig', 'proc']) $(id).addEventListener('click', e => {
   const td = e.target.closest('tbody td');
-  if (td) realcar(td.parentElement.dataset.i, id, td.cellIndex - 1, td.parentElement);
+  if (td) realcar(td.parentElement.dataset.i, id, td.cellIndex - off(id), td.parentElement);
 });
 
 const fmt = n => n.toLocaleString('pt-BR');
@@ -402,7 +404,7 @@ async function tratar(file) {
     statsProcessado(linhas);
     txtPronto = gerarTxt(linhas);
     nomeSaida = file.name.replace(/\.[^.]+$/, '') + '.txt';
-    setStatus(`Arquivo carregado:\n${file.name}`);
+    setStatus(`Arquivo carregado: ${file.name}`);
     $('salvar').disabled = false;
   } catch (e) {
     if (!df) $('orig').innerHTML = '<div class="vazio">Não foi possível ler o arquivo.</div>';
@@ -448,7 +450,7 @@ function buscar(t, form) {
   const n = e && e.q === q ? (e.n + 1) % achados.length : 0; // repetir a busca avança para a próxima ocorrência
   estBusca[t] = { q, n };
   const td = achados[n], tr = td.parentElement;
-  realcar(tr.dataset.i, t, td.cellIndex - 1, tr);
+  realcar(tr.dataset.i, t, td.cellIndex - off(t), tr);
   centralizar(box, tr, td);
   if (achados.length > 1) msg.textContent = `${n + 1} de ${fmt(achados.length)}`;
 }
