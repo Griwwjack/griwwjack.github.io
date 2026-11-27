@@ -27,6 +27,9 @@ section{flex:1 1 0;min-height:160px;display:flex;flex-direction:column;backgroun
 section h2{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin:0;padding:8px 12px;font-size:13px;font-weight:700;border-bottom:1px solid var(--line);background:var(--head)}
 .box{flex:1;overflow:auto;position:relative}
 .box.erro{background:var(--errbg);color:var(--errink)}
+.box.erro th{background:color-mix(in srgb,var(--errink) 16%,var(--errbg));color:var(--errink)}
+.box.erro th,.box.erro td{border-bottom-color:color-mix(in srgb,var(--errink) 25%,var(--errbg))}
+.box.erro td.i,.box.erro th.i{color:color-mix(in srgb,var(--errink) 65%,var(--errbg))}
 pre{margin:0;padding:12px;font:14px/1.5 "Ubuntu Mono","DejaVu Sans Mono",Consolas,monospace;tab-size:8;white-space:pre}
 table{border-collapse:collapse;font:14px "Ubuntu Mono","DejaVu Sans Mono",Consolas,monospace;width:max-content;min-width:100%}
 th,td{padding:3px 12px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
@@ -255,8 +258,9 @@ function processar(dfOrig) {
     ...validarData(df, det['Data'], nome('Data')),
   ];
   if (erros.length) {
-    const linhas = erros.map(e => `${e.linha}\t${e.coluna}\t\t\t\t${e.valor}\t\t${e.tipo}`);
-    throw new Error('Foram encontrados os seguintes erros no arquivo:\n\nLinha\tColuna\t\t\t\tValor\t\tTipo de Erro\n' + linhas.join('\n'));
+    const e = new Error(`Foram encontrados ${erros.length} erro(s) no arquivo.`);
+    e.erros = erros.map(x => ({ ...x, j: df.cols.indexOf(x.coluna) })); // j = coluna na planilha original
+    throw e;
   }
 
   const inf = k => infoColuna(df, det[k]);
@@ -294,13 +298,20 @@ const gerarTxt = linhas => [CABECALHO.join('\t'), ...linhas.map(l => l.c.join('\
 /* ===== Interface ===== */
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-let txtPronto = '', nomeSaida = 'saida.txt', mapa = [];
+let txtPronto = '', nomeSaida = 'saida.txt', mapa = [], modoErro = false;
 
 function setStatus(t) { $('status').textContent = t; }
 
 function tabela(cols, linhas) {
   const cab = '<th class="i"></th>' + cols.map(c => `<th>${esc(c)}</th>`).join('');
   const corpo = linhas.map(l => `<tr data-i="${l.idx}"><td class="i">${l.idx + 1}</td>${l.c.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('');
+  return `<table><thead><tr>${cab}</tr></thead><tbody>${corpo}</tbody></table>`;
+}
+
+const CAB_ERROS = ['Linha', 'Coluna', 'Valor', 'Tipo de Erro'];
+function tabelaErros(erros) {
+  const cab = '<th class="i"></th>' + CAB_ERROS.map(c => `<th>${c}</th>`).join('');
+  const corpo = erros.map((x, n) => `<tr data-i="${x.linha - 1}" data-j="${x.j}"><td class="i">${n + 1}</td><td>${x.linha}</td><td>${esc(x.coluna)}</td><td>${esc(x.valor)}</td><td>${esc(x.tipo)}</td></tr>`).join('');
   return `<table><thead><tr>${cab}</tr></thead><tbody>${corpo}</tbody></table>`;
 }
 
@@ -311,21 +322,28 @@ function prevOriginal(df) {
   $('orig').innerHTML = tabela(df.cols, linhas);
 }
 
-function realcar(i, origem, k) {
+function realcar(i, origem, k, trEl) {
   // k = coluna clicada (sem a coluna de índice) na tabela "origem"; -1 se não houver
+  // trEl = linha clicada (necessário na tabela de erros, onde várias linhas podem apontar para a mesma linha da planilha)
   const alvo = { orig: -1, proc: -1 };
   if (k >= 0) {
-    if (origem === 'proc') { alvo.proc = k; alvo.orig = mapa[k]; }
+    if (modoErro) {
+      if (origem === 'proc') { alvo.proc = k; alvo.orig = trEl ? +trEl.dataset.j : -1; } // célula da planilha com o erro
+      else { alvo.orig = k; alvo.proc = 2; } // coluna "Valor" do erro correspondente
+    } else if (origem === 'proc') { alvo.proc = k; alvo.orig = mapa[k]; }
     else { alvo.orig = k; alvo.proc = mapa.indexOf(k); }
   }
   for (const id of ['orig', 'proc']) {
     const box = $(id);
     box.querySelectorAll('tr.sel').forEach(t => t.classList.remove('sel'));
     box.querySelectorAll('td.cell').forEach(t => t.classList.remove('cell'));
-    const tr = box.querySelector(`tbody tr[data-i="${i}"]`);
+    let tr = id === origem && trEl ? trEl : null, exato = true;
+    if (!tr && modoErro && id === 'proc' && k >= 0) tr = box.querySelector(`tbody tr[data-i="${i}"][data-j="${k}"]`);
+    if (!tr && modoErro && id === 'proc') { tr = box.querySelector(`tbody tr[data-i="${i}"]`); exato = false; }
+    if (!tr) tr = box.querySelector(`tbody tr[data-i="${i}"]`);
     if (!tr) continue;
     tr.classList.add('sel');
-    const td = alvo[id] >= 0 ? tr.children[alvo[id] + 1] : null;
+    const td = alvo[id] >= 0 && exato ? tr.children[alvo[id] + 1] : null;
     if (td) td.classList.add('cell');
     if (id === origem) continue; // a tabela clicada não rola: a linha fica onde o mouse está
     const b = box.getBoundingClientRect();
@@ -338,7 +356,7 @@ function realcar(i, origem, k) {
 }
 for (const id of ['orig', 'proc']) $(id).addEventListener('click', e => {
   const td = e.target.closest('tbody td');
-  if (td) realcar(td.parentElement.dataset.i, id, td.cellIndex - 1);
+  if (td) realcar(td.parentElement.dataset.i, id, td.cellIndex - 1, td.parentElement);
 });
 
 const fmt = n => n.toLocaleString('pt-BR');
@@ -366,7 +384,7 @@ function statsOriginal(df) {
 const statsProcessado = linhas => { stats('st-proc', linhas.length, new Set(linhas.map(l => l.c[1])).size, linhas.reduce((s, l) => s + num(l.c[5]), 0)); compararStats(); };
 
 async function tratar(file) {
-  $('salvar').disabled = true; txtPronto = ''; limparBusca();
+  $('salvar').disabled = true; txtPronto = ''; modoErro = false; mapa = []; limparBusca();
   if (!/\.xlsx$/i.test(file.name)) { setStatus('Formato inválido: solte um arquivo .xlsx'); return; }
   setStatus('Processando...');
   stats('st-orig', null); stats('st-proc', null);
@@ -389,7 +407,13 @@ async function tratar(file) {
   } catch (e) {
     if (!df) $('orig').innerHTML = '<div class="vazio">Não foi possível ler o arquivo.</div>';
     $('proc').className = 'box erro';
-    $('proc').innerHTML = `<pre>${esc(e.message)}</pre>`;
+    if (e.erros) {
+      // erros de validação: tabela pesquisável + total no cabeçalho
+      modoErro = true;
+      $('proc').innerHTML = tabelaErros(e.erros);
+      resumo['st-proc'] = null;
+      $('st-proc').innerHTML = `<span class="dif" data-k="err">Total de Erros: <b>${fmt(e.erros.length)}</b></span>`;
+    } else $('proc').innerHTML = `<pre>${esc(e.message)}</pre>`;
     setStatus('Erro ao processar.');
   }
 }
@@ -424,7 +448,7 @@ function buscar(t, form) {
   const n = e && e.q === q ? (e.n + 1) % achados.length : 0; // repetir a busca avança para a próxima ocorrência
   estBusca[t] = { q, n };
   const td = achados[n], tr = td.parentElement;
-  realcar(tr.dataset.i, t, td.cellIndex - 1);
+  realcar(tr.dataset.i, t, td.cellIndex - 1, tr);
   centralizar(box, tr, td);
   if (achados.length > 1) msg.textContent = `${n + 1} de ${fmt(achados.length)}`;
 }
