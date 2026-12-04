@@ -1,7 +1,7 @@
 <!--
 =================================================================================================
 	PROJETO: PosFaturados - Processador de .xlsx de pós faturados Unilever.
-	VERSÃO: 1.0
+	VERSÃO: 1.1
 	AUTOR: Jurimar Joazeiro
 	DATA: Abril / 2026
 	DESCRIÇÃO:	Este programa identifica e reorganiza os dados dos arquivos de pós faturados da
@@ -13,7 +13,6 @@
 	TECNOLOGIAS: HTML, Javascript, Claude.
 =================================================================================================
 -->
-
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -61,6 +60,9 @@ tbody tr.sel td.cell{background:var(--cel);color:var(--celink);font-weight:700}
 .stats .dif,.stats .dif b{color:#c7162b}
 @media (prefers-color-scheme:dark){.stats .dif,.stats .dif b{color:#ff6b6b}}
 .vazio{padding:14px;color:var(--mut)}
+#aviso{flex:0 0 auto;padding:9px 14px;border:1px solid #d9a93a;border-left-width:5px;border-radius:8px;background:#fff3d1;color:#5c4000}
+#aviso[hidden]{display:none}
+@media (prefers-color-scheme:dark){#aviso{background:#3a2f10;border-color:#b8892a;color:#ffd98a}}
 section h2 .tit{flex:0 0 150px}
 .busca{display:flex;align-items:center;gap:8px;margin:0 auto 0 0;font-weight:400}
 .busca input{width:180px;padding:4px 10px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);font:13px "Ubuntu Mono","DejaVu Sans Mono",Consolas,monospace}
@@ -84,6 +86,7 @@ section h2 .tit{flex:0 0 150px}
   </div>
   <button id="salvar" disabled>Salvar como .txt</button>
 </header>
+<div id="aviso" role="alert" hidden></div>
 <section><h2><span class="tit">Planilha original</span><form class="busca" data-t="orig" autocomplete="off"><input type="text" placeholder="Localizar..." aria-label="Localizar na planilha original" spellcheck="false"><button type="submit">Buscar</button><span class="msg" aria-live="polite"></span></form><span class="stats" id="st-orig"></span></h2><div class="box" id="orig"><div class="vazio">A prévia da planilha original aparecerá aqui.</div></div></section>
 <section><h2><span class="tit">Arquivo processado</span><form class="busca" data-t="proc" autocomplete="off"><input type="text" placeholder="Localizar..." aria-label="Localizar na tabela do arquivo processado" spellcheck="false"><button type="submit">Buscar</button><span class="msg" aria-live="polite"></span></form><span class="stats" id="st-proc"></span></h2><div class="box" id="proc"><div class="vazio">A prévia do arquivo processado aparecerá aqui.</div></div></section>
 </main>
@@ -143,7 +146,9 @@ function lerPlanilha(XLSX, buffer) {
   }
   while (rows.length && rows[rows.length - 1].every(v => v === undefined)) rows.pop(); // pandas ignora linhas finais vazias
   rows.forEach(l => { for (let i = 0; i < l.length; i++) if (l[i] === undefined) l[i] = null; });
-  return { cols, rows };
+  const ocultas = (wb.Workbook && wb.Workbook.Sheets) || [];
+  const abas = wb.SheetNames.map((nome, i) => ({ nome, oculta: !!(ocultas[i] && ocultas[i].Hidden) }));
+  return { cols, rows, abas };
 }
 
 /* Replica como o pandas representaria a coluna (int/float/datetime/object) */
@@ -401,7 +406,17 @@ function statsOriginal(df) {
 }
 const statsProcessado = linhas => { stats('st-proc', linhas.length, new Set(linhas.map(l => l.c[1])).size, linhas.reduce((s, l) => s + num(l.c[5]), 0)); compararStats(); };
 
+// O programa lê somente a primeira aba: se houver outras, avisa o usuário
+function mostrarAviso(abas) {
+  const el = $('aviso');
+  if (!abas || abas.length < 2) { el.hidden = true; el.innerHTML = ''; return; }
+  const nome = a => `“${esc(a.nome)}”${a.oculta ? ' (oculta)' : ''}`;
+  el.innerHTML = `<b>Atenção:</b> o arquivo contém ${abas.length} planilhas (abas). Foi lida apenas a primeira, ${nome(abas[0])}. Outras abas: ${abas.slice(1).map(nome).join(', ')}. Confirme se é a planilha correta.`;
+  el.hidden = false;
+}
+
 async function tratar(file) {
+  mostrarAviso(null);
   $('salvar').disabled = true; txtPronto = ''; modoErro = false; mapa = []; limparBusca();
   if (!/\.xlsx$/i.test(file.name)) { setStatus('Formato inválido: solte um arquivo .xlsx'); return; }
   setStatus('Processando...');
@@ -412,6 +427,7 @@ async function tratar(file) {
   let df;
   try {
     df = lerPlanilha(XLSX, await file.arrayBuffer());
+    mostrarAviso(df.abas);
     prevOriginal(df);
     statsOriginal(df);
     const res = processar(df), linhas = res.linhas;
